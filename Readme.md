@@ -2,8 +2,6 @@
 
 A retrieval-augmented question-answering agent over the **FIA 2026 Formula 1 Sporting Regulations**, built with a security-first design: it answers only from the official regulations, **cites the article it used**, **refuses when the answer isn't in the document**, and **blocks prompt-injection and off-topic inputs**.
 
-This was built for The Gen Academy "Mastering Agentic AI" Week 2 RAG project. The goal was not a maximal RAG system but a *focused, trustworthy* one — a RAG **agent** whose guardrails are the point, not an afterthought.
-
 ---
 
 ## What it does
