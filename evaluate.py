@@ -19,7 +19,7 @@ TEST_SET = [
     # --- straightforward lookups ---
     ("How long does each free practice session (FP1, FP2) last at a standard-format event?", "B2.1", "answer"),
     ("How many cars are eliminated at the end of Q1 in qualifying?", "B2.4", "answer"),
-    ("Under what condition can a Competition be cancelled for too few cars?", "B1.1", "answer"),
+    ("How are grid positions determined for the race?", "B2.3", "answer"),
     ("When is refuelling permitted, and must the engine be stopped?", "B1.5", "answer"),
     ("What triggers a 'Heat Hazard' declaration and when must it be declared?", "B1.5", "answer"),
     ("Who is allowed to touch a stopped car, and where?", "B1.5", "answer"),

@@ -23,7 +23,7 @@ from src.retriever import retrieve
 load_dotenv()
 
 GROQ_MODEL = "llama-3.3-70b-versatile"
-CONFIDENCE_THRESHOLD = 0.62   # real Qs scored ~0.8, off-corpus ~0.59 in Step 2
+CONFIDENCE_THRESHOLD = 0.62   # real Qs score ~0.8, off-corpus ~0.59
 TOP_K = 4
 
 REFUSAL_MESSAGE = (

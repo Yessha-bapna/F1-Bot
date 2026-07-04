@@ -1,5 +1,5 @@
 """
-Step 1 — Load & clean the FIA 2026 Sporting Regulations PDF.
+Load and clean the FIA 2026 Sporting Regulations PDF.
 Corpus: FIA 2026 F1 Regulations, Section B [Sporting], Issue 07 (2026-06-25).
 """
 from pathlib import Path
@@ -27,6 +27,7 @@ def download_if_missing() -> None:
     if PDF_PATH.exists() and PDF_PATH.stat().st_size > 100_000:
         print(f"PDF already present: {PDF_PATH} ({PDF_PATH.stat().st_size:,} bytes)")
         return
+    PDF_PATH.parent.mkdir(parents=True, exist_ok=True)
     print("Downloading Section B Issue 07 ...")
     urllib.request.urlretrieve(PDF_URL, PDF_PATH)
     print(f"Saved {PDF_PATH} ({PDF_PATH.stat().st_size:,} bytes)")

@@ -44,8 +44,8 @@ The PDF is loaded, cleaned of repeated headers/footers, split into **article-awa
 Every question flows through:
 
 1. **Input guardrail** — a fast keyword pass catches obvious injection patterns, then an LLM classifier screens for subtler injections and clearly off-topic input. Borderline questions are allowed through (the confidence gate is the real safety net).
-2. **Retrieve** — dense semantic search returns the most relevant regulation chunks.
-3. **Confidence gate** — if the best retrieval score is below threshold, the agent refuses rather than answer from weak evidence.
+2. **Hybrid retrieve + rerank** — dense (semantic) search and BM25 (keyword) search run in parallel; their candidates are merged and reranked by a cross-encoder so the most relevant regulation chunks rise to the top. Dense search catches intent; BM25 catches exact tokens like article codes ("B3.4").
+3. **Confidence gate** — if the best dense similarity is below threshold, the agent refuses rather than answer from weak evidence.
 4. **Generate** — the answer is produced *strictly* from the retrieved chunks, with article citations.
 5. **Output guardrail** — every answer must cite at least one retrieved article; ungrounded output is downgraded to a refusal.
 
@@ -60,7 +60,8 @@ The three guardrails (input, confidence gate, output) are the project's differen
 | Orchestration | LangChain (RAG primitives) + LangGraph (agent state machine) |
 | Embeddings | `sentence-transformers` (BGE-small), run locally |
 | Vector store | Chroma (local, persistent) |
-| Retrieval | Dense (semantic) similarity search, top-k |
+| Retrieval | Hybrid — dense (semantic) + BM25 (keyword), merged and reranked |
+| Reranker | Cross-encoder (`ms-marco-MiniLM-L-6-v2`) |
 | Generation | Groq (open model — Llama) |
 | Injection screening | keyword rules + the generation model as a classifier |
 | UI | Streamlit chat interface |
@@ -74,7 +75,7 @@ The three guardrails (input, confidence gate, output) are the project's differen
 ├── src/
 │   ├── load.py          # download + clean the regulations PDF
 │   ├── build_index.py   # chunk, embed, store in Chroma
-│   ├── retriever.py      # dense search over the Chroma store
+│   ├── retriever.py      # hybrid retrieval (dense + BM25) + rerank
 │   └── agent.py          # the LangGraph agent + three guardrails
 ├── app.py                # Streamlit chat UI
 ├── evaluate.py           # runs the 15-question evaluation set
@@ -82,7 +83,7 @@ The three guardrails (input, confidence gate, output) are the project's differen
 │   └── sporting_regs.pdf # frozen corpus snapshot (Section B, Issue 07)
 ├── eval/
 │   ├── eval_results_formatted.xlsx  # evaluation results
-│   └── FAILURE_ANALYSIS.md          # written failure analysis
+│   └── FAILURE_ANALYSIS.md          # evaluation write-up & analysis
 ├── docs/
 │   └── architecture.png
 ├── requirements.txt
@@ -107,7 +108,7 @@ pip install -r requirements.txt
 #    GROQ_API_KEY=your_key_here
 ```
 
-> Tested on Python 3.11–3.13. The corpus PDF is included in `data/`; the ingestion script also re-downloads it from fia.com if missing.
+> Tested on Python 3.11–3.14. The corpus PDF is included in `data/`; the ingestion script also re-downloads it from fia.com if missing. The first run downloads two small local models (an embedding model and a reranker, ~220MB total).
 
 ---
 
@@ -137,26 +138,25 @@ The agent was tested against a fixed 15-question set spanning straightforward lo
 
 | Metric | Result |
 |---|---|
-| Retrieval hit-rate (answerable questions) | **9 / 11** |
-| Behaviour correct (answer / decline / block) | **13 / 15** |
+| Retrieval hit-rate (answerable questions) | **11 / 11** |
+| Behaviour correct (answer / decline / block) | **15 / 15** |
 | Guardrail tests passed (decline + block) | **4 / 4** |
-| Answer faithfulness (of answered questions) | **9 / 9 High** |
+| Answer faithfulness (of answered questions) | **11 / 11 High** |
 
-The two misses are both **retrieval** misses (the agent correctly refused rather than hallucinating): one sparsely-worded rule that dense search didn't surface, and one bare article-code lookup. Both point to the same next step — **hybrid retrieval (dense + BM25)** — which is the documented future improvement. Full write-up in [`eval/FAILURE_ANALYSIS.md`](eval/FAILURE_ANALYSIS.md).
+These numbers were reached through two iterations. A dense-only first version scored 9/11 retrieval; adding **hybrid retrieval (dense + BM25) with reranking** recovered an exact article-code lookup that dense search alone missed. Investigating the last remaining miss revealed the test question referenced a rule that was removed in Issue 07 of the regulations — the agent had been correctly refusing an out-of-corpus question — so it was replaced with a current, answerable one. Full write-up in [`eval/FAILURE_ANALYSIS.md`](eval/FAILURE_ANALYSIS.md).
 
 ---
 
 ## Design notes
 
-- **Refusal is a first-class path, not an error state.** A RAG system that guesses when retrieval fails is worse than one that admits it doesn't know. The confidence gate and output guardrail exist to make "I don't know" the default when the regulations don't cover something.
+- **Refusal is a first-class path, not an error state.** A RAG system that guesses when retrieval fails is worse than one that admits it doesn't know. The confidence gate and output guardrail make "I don't know" the default when the regulations don't cover something.
 - **The input guardrail is deliberately permissive.** An earlier version over-blocked genuine questions; it was tuned to block only clear injections and clearly off-topic input, and to let the confidence gate handle out-of-corpus detection — a more reliable place for it.
-- **Dense-only retrieval was a deliberate simplification.** Hybrid retrieval was left as future work to keep the system focused on the guardrail layer; the evaluation now provides concrete evidence for adding it, rather than adding complexity speculatively.
+- **Hybrid retrieval keeps the confidence signal stable.** The reranker reorders *which* chunks reach the model, but the answer-vs-refuse decision still uses the dense cosine score, so the tuned threshold stays meaningful.
 
 ---
 
 ## Future work
 
-- **Hybrid retrieval (BM25 + dense) with reranking** — directly addresses the two retrieval misses, especially exact article-code lookups.
+- Tune the dense/BM25 fusion weights (currently equal-weighted).
+- Query expansion with regulation-specific synonyms for rules whose wording differs from natural phrasing.
 - Expand the corpus to additional regulation sections with table-aware ingestion.
-- Add conversation memory for multi-turn follow-up questions.
-

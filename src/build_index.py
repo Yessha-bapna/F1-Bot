@@ -1,4 +1,4 @@
-"""Step 2 — Chunk by article, embed locally, store in Chroma."""
+"""Chunk the regulations by article, embed locally, and store in Chroma."""
 from __future__ import annotations
 import re
 from src.load import download_if_missing, load_pages
@@ -9,10 +9,10 @@ EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 ARTICLE_RE = re.compile(r"^(B\d+(?:\.\d+){0,3})\b")
 MAX_CHARS = 1400
-OVERLAP_CHARS = 150
 
 
 def _iter_article_blocks(pages):
+    """Yield (article_id, page, text) blocks, split on article-number lines."""
     current_id = "B0"
     current_page = pages[0]["page"]
     buf = []
@@ -32,6 +32,7 @@ def _iter_article_blocks(pages):
 
 
 def _split_large(text):
+    """Split an over-long block into <= MAX_CHARS pieces on newline boundaries."""
     if len(text) <= MAX_CHARS:
         return [text]
     pieces, start = [], 0
@@ -41,7 +42,7 @@ def _split_large(text):
         if nl > start + MAX_CHARS // 2:
             end = nl
         pieces.append(text[start:end].strip())
-        start = max(end - OVERLAP_CHARS, end)
+        start = end
     return [p for p in pieces if p]
 
 
