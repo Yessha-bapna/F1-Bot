@@ -1,16 +1,17 @@
 """
 Hybrid retrieval (dense + BM25) with cross-encoder reranking.
 
-Dense (semantic) search catches paraphrased / intent questions; BM25 (keyword)
-search catches exact tokens like "B3.4" that dense embeddings miss. The two
-candidate lists are merged and reranked by a cross-encoder so the most relevant
-chunk rises to the top.
+Dense (semantic) search runs through LangChain's Chroma vector store; BM25
+(keyword) search catches exact tokens like "B3.4" that dense embeddings miss.
+The two candidate lists are merged and reranked by a cross-encoder so the most
+relevant chunk rises to the top.
 
-The returned `score` is the best DENSE cosine similarity among the results.
+The returned `score` is the best dense relevance (cosine) among the results.
 Keeping the confidence signal on a stable 0-1 scale means the agent's
 confidence-gate threshold stays meaningful — hybrid + rerank only changes
 *which* chunks are selected, not the confidence signal.
 """
+
 from __future__ import annotations
 from functools import lru_cache
 
@@ -25,9 +26,19 @@ FINAL_K = 4      # chunks returned after reranking
 
 
 @lru_cache(maxsize=1)
-def _model():
-    from sentence_transformers import SentenceTransformer
-    return SentenceTransformer(EMBED_MODEL)
+def _store():
+    from langchain_huggingface import HuggingFaceEmbeddings
+    from langchain_chroma import Chroma
+    embeddings = HuggingFaceEmbeddings(
+        model_name=EMBED_MODEL,
+        encode_kwargs={"normalize_embeddings": True},
+    )
+    return Chroma(
+        collection_name=COLLECTION,
+        embedding_function=embeddings,
+        persist_directory=CHROMA_DIR,
+        collection_metadata={"hnsw:space": "cosine"},
+    )
 
 
 @lru_cache(maxsize=1)
@@ -37,29 +48,22 @@ def _reranker():
 
 
 @lru_cache(maxsize=1)
-def _collection():
-    import chromadb
-    client = chromadb.PersistentClient(path=CHROMA_DIR)
-    return client.get_collection(COLLECTION)
-
-
-@lru_cache(maxsize=1)
 def _bm25():
     """Build a BM25 index over all stored chunks (built once, cached)."""
     from rank_bm25 import BM25Okapi
-    data = _collection().get(include=["documents", "metadatas"])
-    docs, metas = data["documents"], data["metadatas"]
+    data = _store().get()
+    docs = data["documents"]
+    metas = data["metadatas"]
     bm25 = BM25Okapi([d.lower().split() for d in docs])
     return bm25, docs, metas
 
 
 def _dense_candidates(query: str):
-    emb = _model().encode([query], normalize_embeddings=True).tolist()
-    res = _collection().query(query_embeddings=emb, n_results=DENSE_K,
-                              include=["metadatas", "documents", "distances"])
-    return [{"article": md["article"], "page": md["page"], "text": doc,
-             "dense_score": 1.0 - float(dist)}
-            for md, doc, dist in zip(res["metadatas"][0], res["documents"][0], res["distances"][0])]
+    # relevance score is 0-1 (cosine) because the store uses hnsw:space=cosine
+    results = _store().similarity_search_with_relevance_scores(query, k=DENSE_K)
+    return [{"article": doc.metadata["article"], "page": doc.metadata["page"],
+             "text": doc.page_content, "dense_score": float(score)}
+            for doc, score in results]
 
 
 def _bm25_candidates(query: str):
@@ -74,7 +78,7 @@ def retrieve(query: str, k: int = FINAL_K) -> list[dict]:
     """
     Hybrid retrieve + rerank.
     Returns up to k chunks: {"article", "page", "text", "score"}, ordered by
-    rerank relevance. `score` is the best dense cosine similarity (confidence).
+    rerank relevance. `score` is the best dense relevance (the confidence signal).
     """
     dense = _dense_candidates(query)
     sparse = _bm25_candidates(query)

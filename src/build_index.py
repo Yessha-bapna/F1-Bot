@@ -1,4 +1,4 @@
-"""Chunk the regulations by article, embed locally, and store in Chroma."""
+"""Chunk the regulations by article, embed via LangChain, and store in Chroma."""
 from __future__ import annotations
 import re
 from src.load import download_if_missing, load_pages
@@ -61,30 +61,45 @@ def build_chunks():
 
 
 def build_store():
-    import chromadb
-    from sentence_transformers import SentenceTransformer
+    from langchain_huggingface import HuggingFaceEmbeddings
+    from langchain_chroma import Chroma
+    from langchain_core.documents import Document
+
     chunks = build_chunks()
     print(f"Built {len(chunks)} chunks.")
-    model = SentenceTransformer(EMBED_MODEL)
-    texts = [c["text"] for c in chunks]
-    print("Embedding locally ...")
-    embeddings = model.encode(texts, batch_size=32, show_progress_bar=True,
-                              normalize_embeddings=True).tolist()
-    client = chromadb.PersistentClient(path=CHROMA_DIR)
-    try:
-        client.delete_collection(COLLECTION)
-    except Exception:
-        pass
-    coll = client.create_collection(COLLECTION, metadata={"hnsw:space": "cosine"})
-    coll.add(ids=[c["id"] for c in chunks], documents=texts, embeddings=embeddings,
-             metadatas=[{"article": c["article"], "page": c["page"]} for c in chunks])
-    print(f"Stored {coll.count()} chunks in ./{CHROMA_DIR}")
-    return coll
+
+    embeddings = HuggingFaceEmbeddings(
+        model_name=EMBED_MODEL,
+        encode_kwargs={"normalize_embeddings": True},
+    )
+
+    documents = [
+        Document(page_content=c["text"],
+                 metadata={"article": c["article"], "page": c["page"]},
+                 id=c["id"])
+        for c in chunks
+    ]
+
+    print("Embedding + storing via LangChain Chroma ...")
+    store = Chroma(
+        collection_name=COLLECTION,
+        embedding_function=embeddings,
+        persist_directory=CHROMA_DIR,
+        collection_metadata={"hnsw:space": "cosine"},
+    )
+    # rebuild cleanly each run
+    existing = store.get()
+    if existing and existing.get("ids"):
+        store.delete(ids=existing["ids"])
+    store.add_documents(documents)
+
+    print(f"Stored {store._collection.count()} chunks in ./{CHROMA_DIR}")
+    return store
 
 
 if __name__ == "__main__":
-    coll = build_store()
-    sample = coll.get(limit=2, include=["metadatas", "documents"])
-    print("\nSample chunks:")
-    for md, doc in zip(sample["metadatas"], sample["documents"]):
-        print(f"  [{md['article']} p.{md['page']}] {doc[:90]}...")
+    store = build_store()
+    hits = store.similarity_search("qualifying format", k=2)
+    print("\nSample retrieval for 'qualifying format':")
+    for d in hits:
+        print(f"  [{d.metadata['article']} p.{d.metadata['page']}] {d.page_content[:80]}...")
